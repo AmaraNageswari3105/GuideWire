@@ -1,0 +1,84 @@
+services:
+  # ─────────────────────────────────────────────
+  # PostgreSQL Database
+  # ─────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: shieldwage_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-shieldwage}
+      POSTGRES_USER: ${POSTGRES_USER:-shieldwage}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-shieldwage} -d ${POSTGRES_DB:-shieldwage}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shieldwage_net
+
+  # ─────────────────────────────────────────────
+  # Flask Backend API
+  # ─────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: shieldwage_backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shieldwage}:${POSTGRES_PASSWORD:-password}@db:5432/${POSTGRES_DB:-shieldwage}
+      SECRET_KEY: ${SECRET_KEY:-mysecretkey123456}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-myjwtsecret789012}
+      WEATHER_API_KEY: ${WEATHER_API_KEY:-none}
+      FLASK_DEBUG: "false"
+      FLASK_ENV: production
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ml_models:/app/ml_model/models
+    networks:
+      - shieldwage_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:5000/api/health || exit 1"]
+      interval: 20s
+      timeout: 15s
+      retries: 10
+      start_period: 60s
+
+  # ─────────────────────────────────────────────
+  # React Frontend (Nginx)
+  # ─────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: shieldwage_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - shieldwage_net
+
+volumes:
+  postgres_data:
+    name: shieldwage_postgres_data
+  ml_models:
+    name: shieldwage_ml_models
+
+networks:
+  shieldwage_net:
+    name: shieldwage_network
+    driver: bridge
